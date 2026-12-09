@@ -77,8 +77,7 @@ curl -fsSL https://raw.githubusercontent.com/Motorhead-xXx/singbox-client/main/i
 Everything foreign (and Google) goes through the proxy. `.ru` / `.su` / `.рф`, geosite-ru, geoip-ru, gov-ru, BitTorrent
 and private networks go direct. LAN ranges are excluded from the TUN (`route_exclude_address`), so SSH over the local network keeps working.
 
-The dashboard (metacubexd) is at `http://127.0.0.1:9090/ui`; the secret is in `singbox/config.json` (`experimental.clash_api.secret`).
-It listens on localhost only; from another machine use `ssh -L 9090:127.0.0.1:9090 <host>`.
+The dashboard (metacubexd) is at `http://<host>:9090/ui/`; the secret is in `singbox/config.json` (`experimental.clash_api.secret`).
 
 ## Update
 
