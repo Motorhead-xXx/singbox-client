@@ -1,0 +1,11 @@
+# Генерируется установщиком, содержит секреты
+.env
+singbox/config.json
+openvpn-corp/*.ovpn
+*.ovpn
+
+# Рантайм
+singbox/cache/
+singbox/ui/
+*.bak*
+*.log

@@ -1,0 +1,32 @@
+services:
+  singbox:
+    image: ${SINGBOX_IMAGE:-ghcr.io/sagernet/sing-box:latest}
+    container_name: singbox
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    volumes:
+      - ./singbox/config.json:/etc/sing-box/config.json:ro
+      - ./singbox/cache:/cache
+      - ./singbox/ui:/ui
+    environment:
+      - TZ=${TZ:-Europe/Moscow}
+    command: run -c /etc/sing-box/config.json
+
+  # Корпоративный OpenVPN. Запускается только если установщику дали client.ovpn
+  # (он пишет COMPOSE_PROFILES=corp в .env).
+  openvpn-corp:
+    profiles: ["corp"]
+    build: ./openvpn-corp
+    container_name: openvpn-corp
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun
+    volumes:
+      - ./openvpn-corp/client.ovpn:/etc/openvpn/client.ovpn:ro
