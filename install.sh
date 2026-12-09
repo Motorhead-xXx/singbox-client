@@ -2,7 +2,7 @@
 # singbox-client: установка sing-box (TUN) + опциональный корпоративный OpenVPN в Docker.
 #
 # Установка:
-#   curl -fsSL https://raw.githubusercontent.com/Memoraike/singbox-client/main/install.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/Motorhead-xXx/singbox-client/main/install.sh | sudo bash
 #
 # Параметры (после bash -s --):
 #   --link URL        ссылка hy2:// / hysteria2:// / vless:// (иначе спросит интерактивно);
@@ -19,7 +19,7 @@
 set -euo pipefail
 
 main() {
-  local REPO="${SB_REPO:-Memoraike/singbox-client}"
+  local REPO="${SB_REPO:-Motorhead-xXx/singbox-client}"
   local REF="${SB_REF:-main}"
   local DIR="${SB_DIR:-/opt/singbox-client}"
   local LINKS=() FILES=() OVPN="" RECONF=0 NOSTART=0 UNINSTALL=0 YES=0
