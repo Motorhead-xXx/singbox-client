@@ -7,7 +7,7 @@ Built for Raspberry Pi (Debian / Raspberry Pi OS), but works on any distro that 
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Memoraike/singbox-client/main/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Motorhead-xXx/singbox-client/main/install.sh | sudo bash
 ```
 
 The installer:
@@ -25,7 +25,7 @@ Review the script before piping it to a root shell if you prefer:
 ### Non-interactive
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Memoraike/singbox-client/main/install.sh \
+curl -fsSL https://raw.githubusercontent.com/Motorhead-xXx/singbox-client/main/install.sh \
   | sudo bash -s -- --yes --link 'hy2://PASSWORD@host:443?sni=example.com&obfs=salamander&obfs-password=...' --ovpn /path/to/client.ovpn
 ```
 
@@ -68,7 +68,7 @@ Note that sing-box has no real load balancing: this is "fastest alive node with 
 To change the set of nodes later, rerun the installer with `--reconfigure` and the full list.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Memoraike/singbox-client/main/install.sh \
+curl -fsSL https://raw.githubusercontent.com/Motorhead-xXx/singbox-client/main/install.sh \
   | sudo bash -s -- --reconfigure --link 'hy2://...#nl' --link 'vless://...#de'
 ```
 
