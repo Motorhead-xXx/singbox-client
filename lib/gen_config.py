@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Собирает singbox/config.json из шаблона и данных подключения.
 
-Источник подключения (ровно один):
+Источники подключения (можно несколько, --link и --file повторяются):
   --link  URI вида hy2://, hysteria2:// или vless://
-  --file  путь к файлу: конфиг sing-box (берётся первый прокси-outbound),
-          одиночный outbound в JSON, либо текстовый файл со ссылкой.
+  --file  путь к файлу: конфиг sing-box (берутся все прокси-outbound),
+          одиночный outbound в JSON, либо текстовый файл со ссылками (по одной на строку).
+
+Одно подключение -> outbound "proxy". Несколько -> urltest "auto" (самый быстрый
+из живых узлов, с failover) и selector "proxy" (по умолчанию auto, вручную можно
+закрепить узел через панель).
 
 Только стандартная библиотека, чтобы не тащить зависимости на малинку.
 """
@@ -148,27 +152,33 @@ def from_link(link):
     u = urlsplit(link)
     scheme = u.scheme.lower()
     if scheme in ("hy2", "hysteria2"):
-        return from_hysteria2(u)
-    if scheme == "vless":
-        return from_vless(u)
-    raise ConfigError(
-        f"схема {scheme or '?'}:// не поддерживается (умею hy2://, hysteria2://, vless://); "
-        "для остального дайте файл конфига sing-box"
-    )
+        out = from_hysteria2(u)
+    elif scheme == "vless":
+        out = from_vless(u)
+    else:
+        raise ConfigError(
+            f"схема {scheme or '?'}:// не поддерживается (умею hy2://, hysteria2://, vless://); "
+            "для остального дайте файл конфига sing-box"
+        )
+    # имя узла: #фрагмент ссылки, иначе тип-хост
+    out["tag"] = unquote(u.fragment).strip() or f"{out['type']}-{out['server']}"
+    return out
 
 
 def from_file(path):
+    """Возвращает список outbound."""
     try:
         raw = open(path, encoding="utf-8-sig").read()
     except OSError as e:
         raise ConfigError(f"не удалось прочитать {path}: {e.strerror}")
     text = raw.strip()
-    if LINK_RE.match(text.splitlines()[0] if text else ""):
-        return from_link(text.splitlines()[0])
+    lines = [l.strip() for l in text.splitlines() if l.strip() and not l.strip().startswith("#")]
+    if lines and all(LINK_RE.match(l) for l in lines):
+        return [from_link(l) for l in lines]
     try:
         data = json.loads(text)
     except ValueError as e:
-        raise ConfigError(f"{path}: это не JSON и не ссылка ({e})")
+        raise ConfigError(f"{path}: это не JSON и не список ссылок ({e})")
 
     if isinstance(data, dict) and "outbounds" in data:
         cands = data["outbounds"]
@@ -182,14 +192,12 @@ def from_file(path):
     proxies = [o for o in cands if isinstance(o, dict) and o.get("type") in PROXY_TYPES]
     if not proxies:
         raise ConfigError(f"{path}: нет ни одного прокси-outbound (hysteria2, vless, trojan, ...)")
-    chosen = next((o for o in proxies if o.get("tag") == TAG), proxies[0])
-    if len(proxies) > 1:
-        print(f"в файле {len(proxies)} прокси-outbound, взят '{chosen.get('tag', chosen['type'])}'", file=sys.stderr)
-    out = dict(chosen)
-    if out.get("detour"):
-        print("предупреждение: у outbound есть detour, цепочка не переносится", file=sys.stderr)
-        del out["detour"]
-    out["tag"] = TAG
+    out = []
+    for o in proxies:
+        o = dict(o)
+        if o.pop("detour", None):
+            print("предупреждение: у outbound есть detour, цепочка не переносится", file=sys.stderr)
+        out.append(o)
     return out
 
 
@@ -201,15 +209,42 @@ def is_ip(s):
         return False
 
 
-def build(template_path, outbound):
+RESERVED_TAGS = {TAG, "auto", "direct", "block"}
+URLTEST_URL = "https://www.gstatic.com/generate_204"
+
+
+def unique_tags(outbounds):
+    seen = set(RESERVED_TAGS)
+    for o in outbounds:
+        base = re.sub(r"\s+", " ", str(o.get("tag") or o["type"])).strip() or o["type"]
+        tag, n = base, 2
+        while tag in seen:
+            tag, n = f"{base}-{n}", n + 1
+        seen.add(tag)
+        o["tag"] = tag
+
+
+def build(template_path, outbounds):
     cfg = json.load(open(template_path, encoding="utf-8"))
-    host = outbound.get("server")
-    if not host:
-        raise ConfigError("в outbound нет поля server")
-    # Домен сервера нельзя резолвить через сам прокси (default_domain_resolver = proxy-dns).
-    if not is_ip(host) and "domain_resolver" not in outbound:
-        outbound["domain_resolver"] = "direct-dns"
-    cfg["outbounds"].insert(0, outbound)
+    for o in outbounds:
+        host = o.get("server")
+        if not host:
+            raise ConfigError("в outbound нет поля server")
+        # Домен сервера нельзя резолвить через сам прокси (default_domain_resolver = proxy-dns).
+        if not is_ip(host) and "domain_resolver" not in o:
+            o["domain_resolver"] = "direct-dns"
+    if len(outbounds) == 1:
+        outbounds[0]["tag"] = TAG
+        group = outbounds
+    else:
+        unique_tags(outbounds)
+        tags = [o["tag"] for o in outbounds]
+        auto = {"type": "urltest", "tag": "auto", "outbounds": tags,
+                "url": URLTEST_URL, "interval": "3m", "tolerance": 50}
+        sel = {"type": "selector", "tag": TAG, "outbounds": ["auto"] + tags, "default": "auto"}
+        group = [sel, auto] + outbounds
+    # первый outbound = маршрут по умолчанию, поэтому "proxy" (или его группа) стоит первым
+    cfg["outbounds"][0:0] = group
     cfg["experimental"]["clash_api"]["secret"] = secrets.token_urlsafe(24)
     return cfg
 
@@ -218,21 +253,31 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--template", required=True)
     ap.add_argument("--output", required=True)
-    src = ap.add_mutually_exclusive_group(required=True)
-    src.add_argument("--link")
-    src.add_argument("--file")
+    ap.add_argument("--link", action="append", default=[], help="ссылка на подключение (можно несколько раз)")
+    ap.add_argument("--file", action="append", default=[], help="файл с подключениями (можно несколько раз)")
     a = ap.parse_args()
+    if not a.link and not a.file:
+        ap.error("нужен хотя бы один --link или --file")
     try:
-        outbound = from_link(a.link) if a.link else from_file(a.file)
-        cfg = build(a.template, outbound)
+        outbounds = [from_link(l) for l in a.link]
+        for f in a.file:
+            outbounds += from_file(f)
+        if not outbounds:
+            raise ConfigError("не найдено ни одного подключения")
+        cfg = build(a.template, outbounds)
     except ConfigError as e:
         sys.exit(f"ошибка: {e}")
     fd = os.open(a.output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2, ensure_ascii=False)
         f.write("\n")
-    srv = outbound["server"]
-    print(f"{outbound['type']} -> {srv}:{outbound.get('server_port', '?')}")
+    if len(outbounds) == 1:
+        o = outbounds[0]
+        print(f"Подключение: {o['type']} -> {o['server']}:{o.get('server_port', '?')}")
+    else:
+        print(f"Подключений: {len(outbounds)}, балансировка urltest (быстрейший + failover):")
+        for o in outbounds:
+            print(f"  {o['tag']}: {o['type']} -> {o['server']}:{o.get('server_port', '?')}")
 
 
 if __name__ == "__main__":

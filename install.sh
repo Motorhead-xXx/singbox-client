@@ -5,8 +5,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/Memoraike/singbox-client/main/install.sh | sudo bash
 #
 # Параметры (после bash -s --):
-#   --link URL        ссылка hy2:// / hysteria2:// / vless:// (иначе спросит интерактивно)
-#   --file PATH       файл с конфигом sing-box или со ссылкой
+#   --link URL        ссылка hy2:// / hysteria2:// / vless:// (иначе спросит интерактивно);
+#                     можно повторять: несколько подключений = балансировка
+#   --file PATH       файл с конфигом sing-box или со ссылками (по одной на строку); тоже повторяется
 #   --ovpn PATH|none  client.ovpn для корпоративного VPN; none — не ставить
 #   --reconfigure     заново задать подключение, даже если конфиг уже есть
 #   --no-start        всё подготовить, но контейнеры не запускать
@@ -21,8 +22,8 @@ main() {
   local REPO="${SB_REPO:-Memoraike/singbox-client}"
   local REF="${SB_REF:-main}"
   local DIR="${SB_DIR:-/opt/singbox-client}"
-  local LINK="" FILE="" OVPN="" RECONF=0 NOSTART=0 UNINSTALL=0 YES=0
-  local FAMILY="unknown" SRC="" TMP=""
+  local LINKS=() FILES=() OVPN="" RECONF=0 NOSTART=0 UNINSTALL=0 YES=0
+  local FAMILY="unknown" SRC="" TMP="" LAST=""
   local self="${BASH_SOURCE[0]:-}"
 
   log()  { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
@@ -32,8 +33,8 @@ main() {
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --link)        LINK="${2:?--link требует значение}"; shift 2 ;;
-      --file)        FILE="${2:?--file требует значение}"; shift 2 ;;
+      --link)        LINKS+=("${2:?--link требует значение}"); shift 2 ;;
+      --file)        FILES+=("${2:?--file требует значение}"); shift 2 ;;
       --ovpn)        OVPN="${2:?--ovpn требует значение}"; shift 2 ;;
       --reconfigure) RECONF=1; shift ;;
       --no-start)    NOSTART=1; shift ;;
@@ -43,7 +44,6 @@ main() {
       *) die "неизвестный параметр: $1 (см. --help)" ;;
     esac
   done
-  [[ -n "$LINK" && -n "$FILE" ]] && die "--link и --file взаимоисключающие"
 
   if [[ $EUID -ne 0 ]]; then
     if [[ -n "$self" && -f "$self" ]] && command -v sudo >/dev/null; then
@@ -186,13 +186,14 @@ main() {
     docker run --rm -v "$1":/etc/sing-box/config.json:ro "$img" check -c /etc/sing-box/config.json 2>&1
   }
 
-  # try_build: собирает конфиг из LINK/FILE; 0 — успех
+  # try_build: собирает конфиг из LINKS/FILES; 0 — успех
   try_build() {
-    local cfg="$DIR/singbox/config.json" new="$DIR/singbox/config.json.new" args=() out
-    if [[ -n "$LINK" ]]; then args=(--link "$LINK"); else args=(--file "$FILE"); fi
+    local cfg="$DIR/singbox/config.json" new="$DIR/singbox/config.json.new" args=() out x
+    for x in "${LINKS[@]}"; do args+=(--link "$x"); done
+    for x in "${FILES[@]}"; do args+=(--file "$x"); done
     out="$(python3 -I "$DIR/lib/gen_config.py" --template "$DIR/singbox/config.template.json" \
            --output "$new" "${args[@]}" 2>&1)" || { warn "$out"; rm -f "$new"; return 1; }
-    log "Подключение: $out"
+    log "$out"
     if ! out="$(check_config "$new")"; then
       warn "sing-box не принял конфиг:"; printf '%s\n' "$out" >&2; rm -f "$new"; return 1
     fi
@@ -206,32 +207,47 @@ main() {
     case "$1" in "~") echo "$h" ;; "~/"*) echo "$h/${1#\~/}" ;; *) echo "$1" ;; esac
   }
 
+  # add_input "ссылка или путь": кладёт в LINKS/FILES; 1 — файл не найден
+  add_input() {
+    local v="$1"
+    if [[ "$v" =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]]; then LINKS+=("$v"); LAST="link"
+    else
+      v="$(expand_home "$v")"
+      [[ -f "$v" ]] || { warn "файл не найден: $v"; return 1; }
+      FILES+=("$v"); LAST="file"
+    fi
+  }
+  drop_last() { if [[ "$LAST" == link ]]; then unset 'LINKS[-1]'; else unset 'FILES[-1]'; fi; }
+  trim() { local v="${1//[$'\r\n']/}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; printf '%s' "$v"; }
+
   configure_proxy() {
-    local cfg="$DIR/singbox/config.json"
-    if [[ -f "$cfg" && $RECONF -eq 0 && -z "$LINK$FILE" ]]; then
+    local cfg="$DIR/singbox/config.json" v i
+    if [[ -f "$cfg" && $RECONF -eq 0 && ${#LINKS[@]} -eq 0 && ${#FILES[@]} -eq 0 ]]; then
       log "Конфиг уже есть ($cfg), оставляю. Заново: --reconfigure"
       return
     fi
-    if [[ -n "$LINK$FILE" ]]; then
-      FILE="$(expand_home "$FILE")"
+    if [[ ${#LINKS[@]} -gt 0 || ${#FILES[@]} -gt 0 ]]; then
+      for i in "${!FILES[@]}"; do FILES[i]="$(expand_home "${FILES[$i]}")"; done
       try_build || die "не удалось собрать конфиг"
       return
     fi
     have_tty || die "нет терминала: передайте --link или --file"
-    local v
+
+    echo "Вставьте ссылку на подключение (hy2://, vless://) или путь к файлу клиентского конфига."
     while true; do
-      echo "Вставьте ссылку на подключение (hy2://, vless://) или путь к файлу клиентского конфига."
-      ask "> "; v="${REPLY//[$'\r\n']/}"
-      v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+      ask "> "; v="$(trim "$REPLY")"
       [[ -z "$v" ]] && die "пусто, выхожу"
-      LINK="" FILE=""
-      if [[ "$v" =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]]; then LINK="$v"
-      else
-        v="$(expand_home "$v")"
-        [[ -f "$v" ]] || { warn "файл не найден: $v"; continue; }
-        FILE="$v"
-      fi
-      try_build && return
+      add_input "$v" || continue
+      try_build && break
+      drop_last
+    done
+
+    echo "Можно добавить ещё подключения: при нескольких включается балансировка (быстрейший узел + failover)."
+    while true; do
+      ask "Ещё ссылка или файл (Enter — закончить): "; v="$(trim "$REPLY")"
+      [[ -z "$v" ]] && break
+      add_input "$v" || continue
+      try_build || drop_last
     done
   }
 
