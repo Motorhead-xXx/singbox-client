@@ -90,6 +90,78 @@ def from_hysteria2(u):
     return out
 
 
+_XHTTP_RANGE_FIELDS = (
+    (("xPaddingBytes", "x_padding_bytes"), "x_padding_bytes"),
+    (("scMaxEachPostBytes", "sc_max_each_post_bytes"), "sc_max_each_post_bytes"),
+    (("scMinPostsIntervalMs", "sc_min_posts_interval_ms"), "sc_min_posts_interval_ms"),
+    (("uplinkChunkSize", "uplink_chunk_size"), "uplink_chunk_size"),
+    (("sessionIDLength", "sessionLength", "session_length"), "session_length"),
+    (("scStreamUpServerSecs", "sc_stream_up_server_secs"), "sc_stream_up_server_secs"),
+)
+
+_XHTTP_SCALAR_FIELDS = (
+    (("noGRPCHeader", "no_grpc_header"), "no_grpc_header"),
+    (("noSSEHeader", "no_sse_header"), "no_sse_header"),
+    (("xPaddingObfsMode", "x_padding_obfs_mode"), "x_padding_obfs_mode"),
+    (("xPaddingKey", "x_padding_key"), "x_padding_key"),
+    (("xPaddingHeader", "x_padding_header"), "x_padding_header"),
+    (("xPaddingPlacement", "x_padding_placement"), "x_padding_placement"),
+    (("xPaddingMethod", "x_padding_method"), "x_padding_method"),
+    (("uplinkHTTPMethod", "uplink_http_method"), "uplink_http_method"),
+    (("uplinkDataPlacement", "uplink_data_placement"), "uplink_data_placement"),
+    (("uplinkDataKey", "uplink_data_key"), "uplink_data_key"),
+    (("sessionPlacement", "session_placement"), "session_placement"),
+    (("sessionKey", "session_key"), "session_key"),
+    (("seqPlacement", "seq_placement"), "seq_placement"),
+    (("seqKey", "seq_key"), "seq_key"),
+    (("sessionIDTable", "sessionTable", "session_table"), "session_table"),
+    (("scMaxConcurrentPosts", "sc_max_concurrent_posts"), "sc_max_concurrent_posts"),
+    (("scMaxBufferedPosts", "sc_max_buffered_posts"), "sc_max_buffered_posts"),
+    (("serverMaxHeaderBytes", "server_max_header_bytes"), "server_max_header_bytes"),
+)
+
+_XHTTP_XMUX_RANGE_FIELDS = (
+    (("maxConcurrency", "max_concurrency"), "max_concurrency"),
+    (("maxConnections", "max_connections"), "max_connections"),
+    (("cMaxReuseTimes", "c_max_reuse_times"), "c_max_reuse_times"),
+    (("hMaxRequestTimes", "h_max_request_times"), "h_max_request_times"),
+    (("hMaxReusableSecs", "h_max_reusable_secs"), "h_max_reusable_secs"),
+)
+
+
+def _pick(d, keys):
+    for k in keys:
+        if k in d and d[k] not in (None, ""):
+            return d[k]
+    return None
+
+
+def _apply_xhttp_extra(tr, extra):
+    for keys, dst in _XHTTP_RANGE_FIELDS:
+        val = _pick(extra, keys)
+        if val is not None and not isinstance(val, bool):
+            tr[dst] = str(val)
+    for keys, dst in _XHTTP_SCALAR_FIELDS:
+        val = _pick(extra, keys)
+        if val is not None and val is not False:
+            tr[dst] = val
+    headers = extra.get("headers")
+    if isinstance(headers, dict) and headers:
+        tr["headers"] = headers
+    xmux_raw = extra.get("xmux")
+    if isinstance(xmux_raw, dict) and xmux_raw:
+        xmux = {}
+        for keys, dst in _XHTTP_XMUX_RANGE_FIELDS:
+            val = _pick(xmux_raw, keys)
+            if val is not None and not isinstance(val, bool):
+                xmux[dst] = str(val) if isinstance(val, int) else val
+        keepalive = _pick(xmux_raw, ("hKeepAlivePeriod", "h_keep_alive_period"))
+        if isinstance(keepalive, int) and not isinstance(keepalive, bool) and keepalive != 0:
+            xmux["h_keep_alive_period"] = keepalive
+        if xmux:
+            tr["xmux"] = xmux
+
+
 def from_vless(u):
     uuid, host, port = split_hostport(u.netloc)
     if not uuid:
@@ -141,6 +213,23 @@ def from_vless(u):
         tr = {"type": "http", "path": path}
         if hosthdr:
             tr["host"] = [hosthdr]
+        out["transport"] = tr
+    elif net in ("xhttp", "splithttp"):
+        tr = {"type": "xhttp", "path": path}
+        if hosthdr:
+            tr["host"] = hosthdr
+        mode = first(q, "mode")
+        if mode:
+            tr["mode"] = mode
+        extra_raw = first(q, "extra")
+        if extra_raw:
+            try:
+                extra = json.loads(extra_raw)
+            except ValueError as e:
+                raise ConfigError(f"некорректный JSON в параметре extra ссылки xhttp: {e}")
+            if not isinstance(extra, dict):
+                raise ConfigError("параметр extra в ссылке xhttp должен быть JSON-объектом")
+            _apply_xhttp_extra(tr, extra)
         out["transport"] = tr
     elif net != "tcp":
         raise ConfigError(f"неподдерживаемый транспорт type={net}")

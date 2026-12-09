@@ -1,6 +1,7 @@
 services:
   singbox:
-    image: ${SINGBOX_IMAGE:-ghcr.io/sagernet/sing-box:latest}
+    build: ./singbox
+    image: ${SINGBOX_IMAGE:-singbox-lx:latest}
     container_name: singbox
     restart: unless-stopped
     network_mode: host

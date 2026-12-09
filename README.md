@@ -1,6 +1,6 @@
 # singbox-client
 
-[sing-box](https://github.com/SagerNet/sing-box) in TUN mode, running in Docker: all traffic goes through your proxy,
+[sing-box-lx](https://github.com/Leadaxe/sing-box-lx) (a fork of sing-box with `xhttp` support) in TUN mode, running in Docker: all traffic goes through your proxy,
 while Russian domains/IPs, BitTorrent and private networks go direct. Optionally runs a corporate OpenVPN next to it.
 Built for Raspberry Pi (Debian / Raspberry Pi OS), but works on any distro that can run Docker.
 
@@ -47,7 +47,9 @@ Environment: `SB_DIR` (install directory), `SB_REPO`, `SB_REF` (branch or tag).
 ```
 install.sh                      installer
 lib/gen_config.py               link/file -> singbox/config.json (stdlib only)
-singbox/config.template.json    TUN, DNS and routing; the "proxy" outbound is injected
+singbox/
+  Dockerfile                    builds sing-box-lx from official GitHub releases
+  config.template.json          TUN, DNS and routing; the "proxy" outbound is injected
 openvpn-corp/                   Dockerfile + up/down scripts (masquerade on the tun interface)
 docker-compose.yml              singbox; openvpn-corp is enabled via the "corp" profile
 ```
@@ -85,5 +87,5 @@ Run the install command again: repository files are refreshed, while your config
 ## Supported links
 
 `hy2://` / `hysteria2://` (password, `sni`, `insecure`, `alpn`, `obfs=salamander` + `obfs-password`) and
-`vless://` (`tls` / `reality`, `flow`, `fp`, transports `tcp`, `ws`, `grpc`, `httpupgrade`, `http`).
+`vless://` (`tls` / `reality`, `flow`, `fp`, transports `tcp`, `ws`, `grpc`, `httpupgrade`, `http`, `xhttp` / `splithttp`).
 For anything else, pass a sing-box config with `--file`.

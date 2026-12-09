@@ -182,7 +182,11 @@ main() {
 
   # check_config FILE: проверяет конфиг самим sing-box
   check_config() {
-    local img; img="$(image)"; img="${img:-ghcr.io/sagernet/sing-box:latest}"
+    local custom img; custom="$(image)"; img="${custom:-singbox-lx:latest}"
+    if [[ -z "$custom" ]] && ! docker image inspect "$img" >/dev/null 2>&1; then
+      log "Собираю образ sing-box-lx"
+      compose build singbox
+    fi
     docker run --rm -v "$1":/etc/sing-box/config.json:ro "$img" check -c /etc/sing-box/config.json 2>&1
   }
 
